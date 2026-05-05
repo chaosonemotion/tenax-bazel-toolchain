@@ -121,29 +121,79 @@ def llvm_toolchain_impl(rctx):
     if shortos == "linux":
         _maybe_fixup_libxml2(rctx)
 
-# ld.lld is built against libxml2.so.2. Distros from libxml2 2.14+ (e.g.
-# Ubuntu 26.04 with libxml2 2.15) bumped the SONAME to libxml2.so.16 and
-# dropped the .so.2 alias, so the linker fails to load. lld only needs a
-# small subset of libxml2 (Windows manifest handling), and the entry
-# points it uses are stable across the bump. When .so.2 is absent on the
-# host, drop a compatibility symlink into the toolchain's lib/ directory;
-# ld.lld's RUNPATH ($ORIGIN/../lib) makes that the first lookup path.
+# ld.lld is built against libxml2.so.2 with versioned symbols
+# (LIBXML2_2.4.30, LIBXML2_2.6.0). Distros from libxml2 2.14+ (e.g.
+# Ubuntu 26.04 with libxml2 2.15) bumped the SONAME to libxml2.so.16
+# and renamed the symbol versions, so symlinking libxml2.so.2 to the
+# new library "works" but produces a "no version information available"
+# warning per link. lld only uses libxml2 for Windows .manifest
+# handling, so when the host lacks libxml2.so.2, build a stub library
+# with the right SONAME and Verdef entries. The stub's symbols are
+# no-ops (returning the linker's RUNPATH=$ORIGIN/../lib finds it).
 def _maybe_fixup_libxml2(rctx):
-    result = rctx.execute(["sh", "-c", """
-if ldconfig -p 2>/dev/null | grep -q 'libxml2\\.so\\.2 '; then
-    exit 0
-fi
-for soname in libxml2.so.16 libxml2.so.14 libxml2.so.13; do
-    path=$(ldconfig -p 2>/dev/null | awk -v lib="$soname" '$1 == lib { print $NF; exit }')
-    if [ -n "$path" ] && [ -e "$path" ]; then
-        printf '%s' "$path"
-        exit 0
-    fi
-done
-"""])
-    target = result.stdout.strip()
-    if target:
-        rctx.symlink(target, "lib/libxml2.so.2")
+    if rctx.execute(["sh", "-c",
+                     "ldconfig -p 2>/dev/null | grep -q 'libxml2\\.so\\.2 '"]).return_code == 0:
+        return
+    rctx.file("lib/_libxml2_stub.c", _LIBXML2_STUB_C)
+    rctx.file("lib/_libxml2_stub.ver", _LIBXML2_STUB_VER)
+    result = rctx.execute([
+        "bin/clang", "-shared", "-fPIC", "-nostdlib",
+        "-Wl,-soname,libxml2.so.2",
+        "-Wl,--version-script=lib/_libxml2_stub.ver",
+        "-o", "lib/libxml2.so.2",
+        "lib/_libxml2_stub.c",
+    ])
+    if result.return_code != 0:
+        fail("Failed to build libxml2.so.2 stub: " + result.stderr)
+
+# Stub bodies for the 16 symbols ld.lld imports from libxml2. Loader
+# resolution is by name+version only — signatures are irrelevant. These
+# are only called for Windows manifest handling, which we don't do.
+_LIBXML2_STUB_C = """
+void xmlAddChild(void) {}
+void xmlCopyNamespace(void) {}
+void xmlDocDumpFormatMemoryEnc(void) {}
+void xmlDocGetRootElement(void) {}
+void xmlDocSetRootElement(void) {}
+void xmlFree(void) {}
+void xmlFreeDoc(void) {}
+void xmlFreeNode(void) {}
+void xmlFreeNs(void) {}
+void xmlNewDoc(void) {}
+void xmlNewNs(void) {}
+void xmlNewProp(void) {}
+void xmlReadMemory(void) {}
+void xmlSetGenericErrorFunc(void) {}
+void xmlStrdup(void) {}
+void xmlUnlinkNode(void) {}
+"""
+
+_LIBXML2_STUB_VER = """
+LIBXML2_2.4.30 {
+    global:
+        xmlAddChild;
+        xmlCopyNamespace;
+        xmlDocDumpFormatMemoryEnc;
+        xmlDocGetRootElement;
+        xmlDocSetRootElement;
+        xmlFree;
+        xmlFreeDoc;
+        xmlFreeNode;
+        xmlFreeNs;
+        xmlNewDoc;
+        xmlNewNs;
+        xmlNewProp;
+        xmlSetGenericErrorFunc;
+        xmlStrdup;
+        xmlUnlinkNode;
+    local: *;
+};
+
+LIBXML2_2.6.0 {
+    global:
+        xmlReadMemory;
+} LIBXML2_2.4.30;
+"""
 
 def conditional_cc_toolchain(name, shortos, absolute_paths = False):
     # Toolchain macro for BUILD file to use conditional logic.
