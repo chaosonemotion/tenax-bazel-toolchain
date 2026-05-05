@@ -22,12 +22,28 @@ _known_distros = ["freebsd", "suse", "ubuntu", "arch", "manjaro", "debian", "fed
 def _major_llvm_version(llvm_version):
     return int(llvm_version.split(".")[0])
 
+# Starting with LLVM 19, upstream switched to a different naming/packaging
+# scheme: Linux/macOS tarballs are named LLVM-<ver>-<OS>-<Arch>.tar.xz, are
+# built against a generic glibc (no per-distro Ubuntu builds), and statically
+# link libtinfo / libstdc++ so they no longer require libtinfo5/6 on the host.
+def _is_new_scheme(llvm_version):
+    return _major_llvm_version(llvm_version) >= 19
+
 def _darwin(llvm_version):
+    if _is_new_scheme(llvm_version):
+        # 19.x ships both macOS-X64 and macOS-ARM64; 20.x and later ship only
+        # macOS-ARM64 (Apple Silicon).
+        arch = "ARM64" if platform.machine() == "arm64" else "X64"
+        return "LLVM-{llvm_version}-macOS-{arch}.tar.xz".format(
+            llvm_version=llvm_version, arch=arch)
     major_llvm_version = _major_llvm_version(llvm_version)
     suffix = "darwin-apple" if major_llvm_version == 9 else "apple-darwin"
     return "clang+llvm-{llvm_version}-x86_64-{suffix}.tar.xz".format(
         llvm_version=llvm_version, suffix=suffix)
 
+# NOTE: Windows support here is vestigial. The .exe is an NSIS installer, not
+# an archive that download_and_extract can unpack, so this path has not been
+# functional for a while. Left in place for reference; not maintained.
 def _windows(llvm_version):
     if platform.machine().endswith('64'):
         win_arch = "win64"
@@ -39,6 +55,19 @@ def _windows(llvm_version):
         win_arch=win_arch)
 
 def _linux(llvm_version):
+    if _is_new_scheme(llvm_version):
+        machine = platform.machine()
+        if machine == "x86_64":
+            arch = "X64"
+        elif machine in ("aarch64", "arm64"):
+            arch = "ARM64"
+        else:
+            sys.exit("Unsupported linux architecture for LLVM %s: %s" % (llvm_version, machine))
+        return "LLVM-{llvm_version}-Linux-{arch}.tar.xz".format(
+            llvm_version=llvm_version, arch=arch)
+    return _linux_legacy(llvm_version)
+
+def _linux_legacy(llvm_version):
     arch = platform.machine()
 
     release_file_path = "/etc/os-release"

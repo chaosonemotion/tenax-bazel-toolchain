@@ -45,6 +45,9 @@ def _make_shortos(x):
         return "windows"
     fail("Unsupported OS: " + x)
 
+def _llvm_major_version(llvm_version):
+    return llvm_version.split(".")[0]
+
 def llvm_toolchain_impl(rctx):
     shortos = _make_shortos(rctx.os.name)
 
@@ -60,6 +63,7 @@ def llvm_toolchain_impl(rctx):
         "%{parent_repo_name}": rctx.attr._llvm_release_name.workspace_name,
         "%{repo_name}": rctx.name,
         "%{llvm_version}": rctx.attr.llvm_version,
+        "%{llvm_major_version}": _llvm_major_version(rctx.attr.llvm_version),
         "%{toolchain_path_prefix}": toolchain_path_prefix,
         "%{tools_path_prefix}": (repo_path + "/") if rctx.attr.absolute_paths else "",
         "%{debug_toolchain_path_prefix}": relative_path_prefix,
@@ -113,6 +117,33 @@ def llvm_toolchain_impl(rctx):
     # Repository implementation functions can be restarted, keep expensive ops at the end.
     if not _download_llvm(rctx, shortos):
         _download_llvm_preconfigured(rctx)
+
+    if shortos == "linux":
+        _maybe_fixup_libxml2(rctx)
+
+# ld.lld is built against libxml2.so.2. Distros from libxml2 2.14+ (e.g.
+# Ubuntu 26.04 with libxml2 2.15) bumped the SONAME to libxml2.so.16 and
+# dropped the .so.2 alias, so the linker fails to load. lld only needs a
+# small subset of libxml2 (Windows manifest handling), and the entry
+# points it uses are stable across the bump. When .so.2 is absent on the
+# host, drop a compatibility symlink into the toolchain's lib/ directory;
+# ld.lld's RUNPATH ($ORIGIN/../lib) makes that the first lookup path.
+def _maybe_fixup_libxml2(rctx):
+    result = rctx.execute(["sh", "-c", """
+if ldconfig -p 2>/dev/null | grep -q 'libxml2\\.so\\.2 '; then
+    exit 0
+fi
+for soname in libxml2.so.16 libxml2.so.14 libxml2.so.13; do
+    path=$(ldconfig -p 2>/dev/null | awk -v lib="$soname" '$1 == lib { print $NF; exit }')
+    if [ -n "$path" ] && [ -e "$path" ]; then
+        printf '%s' "$path"
+        exit 0
+    fi
+done
+"""])
+    target = result.stdout.strip()
+    if target:
+        rctx.symlink(target, "lib/libxml2.so.2")
 
 def conditional_cc_toolchain(name, shortos, absolute_paths = False):
     # Toolchain macro for BUILD file to use conditional logic.

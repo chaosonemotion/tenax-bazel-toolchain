@@ -24,9 +24,10 @@ load("@com_grail_bazel_toolchain//toolchain:rules.bzl", "llvm_toolchain")
 
 llvm_toolchain(
     name = "llvm_toolchain",
-    # LLVM 9.0.0 needs /usr/lib/libtinfo.so.5 that is not very straightforward
-    # to set up in all linux distros we test.
-    llvm_version = "8.0.0",
+    # LLVM 20.1.8 uses upstream's distro-agnostic Linux build (statically
+    # links libtinfo and libstdc++), so it works on modern Ubuntu without
+    # needing libtinfo5.
+    llvm_version = "20.1.8",
 )
 
 load("@llvm_toolchain//:toolchains.bzl", "llvm_register_toolchains")

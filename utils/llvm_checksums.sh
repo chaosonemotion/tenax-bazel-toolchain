@@ -35,7 +35,7 @@ llvm_host() {
   local url_base="releases.llvm.org/${llvm_version}"
   output_dir="${tmp_dir}/${url_base}"
   wget --compression gzip --recursive --level 1 --directory-prefix="${tmp_dir}" \
-    --accept-regex "clang%2bllvm.*tar.xz$" "http://${url_base}/"
+    --accept-regex "(clang%2bllvm|LLVM-).*tar.xz$" "http://${url_base}/"
 }
 
 github_host() {
@@ -43,10 +43,8 @@ github_host() {
   (
   cd "${output_dir}"
   curl -s "https://api.github.com/repos/llvm/llvm-project/releases/tags/llvmorg-${llvm_version}" | \
-    jq .assets[].browser_download_url | \
-    tee /Users/sbagaria/Downloads/urls.txt | \
-    grep 'clang%2Bllvm.*tar.xz"$' | \
-    tee /Users/sbagaria/Downloads/filtered_urls.txt | \
+    jq -r '.assets[].browser_download_url' | \
+    grep -E '(clang%2[Bb]llvm|/LLVM-).*tar\.xz$' | \
     xargs -n1 curl -L -O
   )
 }
